@@ -1,0 +1,111 @@
+set(UTP_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+function(utp_apply_toolchain_flags target flags_variable)
+    set(flags ${${flags_variable}})
+    if(NOT flags)
+        return()
+    endif()
+    target_compile_options(${target} PRIVATE ${flags})
+    if(CMAKE_VERSION VERSION_LESS "3.13")
+        string(REPLACE ";" " " link_flags "${flags}")
+        set_property(TARGET ${target} APPEND_STRING PROPERTY LINK_FLAGS " ${link_flags}")
+    else()
+        target_link_options(${target} PRIVATE ${flags})
+    endif()
+endfunction()
+
+function(utp_append_link_flags target)
+    if(CMAKE_VERSION VERSION_LESS "3.13")
+        string(REPLACE ";" " " link_flags "${ARGN}")
+        set_property(TARGET ${target} APPEND_STRING PROPERTY LINK_FLAGS " ${link_flags}")
+    else()
+        target_link_options(${target} PRIVATE ${ARGN})
+    endif()
+endfunction()
+
+function(utp_configure_c_test target)
+    target_link_libraries(${target} PRIVATE utp event_core)
+    target_include_directories(${target} PRIVATE "${UTP_ROOT_DIR}/src")
+    utp_apply_toolchain_flags(${target} UTP_SANITIZER_FLAGS)
+    if(MSVC OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
+        target_compile_options(${target} PRIVATE /utf-8 /W4 /WX /UNDEBUG)
+    elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror -Wconversion -Wshadow
+            -Wstrict-prototypes -Wmissing-prototypes -Wformat=2 -UNDEBUG)
+    endif()
+    add_test(NAME ${target} COMMAND ${target})
+endfunction()
+
+if(WIN32)
+    set(UTP_TEST_PLATFORM_SOURCES windows_test_init.c)
+else()
+    set(UTP_TEST_PLATFORM_SOURCES)
+endif()
+
+function(utp_configure_cpp_test target)
+    target_link_libraries(${target} PRIVATE utp event_core)
+    target_include_directories(${target} PRIVATE "${UTP_ROOT_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${UTP_ROOT_DIR}/../3rd")
+    target_compile_definitions(${target} PRIVATE ${UTP_SOCKET_BATCH_DEFINITIONS})
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Bundled Catch2 predates glibc's dynamically sized MINSIGSTKSZ.
+        target_compile_definitions(${target} PRIVATE CATCH_CONFIG_NO_POSIX_SIGNALS)
+    endif()
+    utp_apply_toolchain_flags(${target} UTP_SANITIZER_FLAGS)
+    if(MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+        target_compile_options(${target} PRIVATE /utf-8 /W4 /WX /EHsc /UNDEBUG)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror -Wconversion -Wshadow -Wformat=2 -UNDEBUG)
+    endif()
+    add_test(NAME ${target} COMMAND ${target})
+endfunction()
+
+if(BUILD_TESTING AND UTP_BUILD_TESTS)
+    find_package(Threads REQUIRED)
+    add_executable(utp_api_test test_core.c ${UTP_TEST_PLATFORM_SOURCES})
+    utp_configure_c_test(utp_api_test)
+    target_include_directories(utp_api_test PRIVATE "${UTP_GENERATED_INCLUDE_DIR}")
+
+    add_executable(utp_public_api_test test_public_api.c ${UTP_TEST_PLATFORM_SOURCES})
+    utp_configure_c_test(utp_public_api_test)
+    target_include_directories(utp_public_api_test PRIVATE "${UTP_ROOT_DIR}/../3rd")
+
+    foreach(test_name IN ITEMS proto crypto obfuscation receive_history packet_out packet_in send_ledger send_control pending_incoming
+            stream connection congestion minmax bw_sampler bbr mtu nat parser_fuzz transport_integration)
+        add_executable(utp_${test_name}_test test_${test_name}.cc ${UTP_TEST_PLATFORM_SOURCES})
+        utp_configure_cpp_test(utp_${test_name}_test)
+    endforeach()
+
+    target_link_libraries(utp_transport_integration_test PRIVATE Threads::Threads)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND UTP_NTRS_EXECUTABLE)
+        add_executable(utp_ntrs_integration_test test_ntrs_integration.cc)
+        utp_configure_cpp_test(utp_ntrs_integration_test)
+        set_tests_properties(utp_ntrs_integration_test PROPERTIES
+            ENVIRONMENT "UTP_NTRS_EXECUTABLE=${UTP_NTRS_EXECUTABLE}")
+    endif()
+
+    if(APPLE)
+        add_subdirectory(socket_fault)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND UTP_SOCKET_BATCH_DEFINITIONS)
+        add_subdirectory(socket_batch_fault)
+    endif()
+endif()
+
+if(UTP_BUILD_FUZZERS)
+    add_executable(utp_packet_parser_fuzzer fuzz/packet_parser_fuzz.cc)
+    target_link_libraries(utp_packet_parser_fuzzer PRIVATE utp)
+    target_include_directories(utp_packet_parser_fuzzer PRIVATE "${UTP_ROOT_DIR}/src")
+    utp_apply_toolchain_flags(utp_packet_parser_fuzzer UTP_FUZZER_FLAGS)
+    add_custom_target(utp_fuzz_packet_parser
+        COMMAND $<TARGET_FILE:utp_packet_parser_fuzzer> -runs=100000 -max_len=2048
+        DEPENDS utp_packet_parser_fuzzer
+        COMMENT "Running the packet parser libFuzzer target")
+endif()
+
+if(UTP_BUILD_BENCHMARKS)
+    add_executable(utp_container_benchmark "${UTP_ROOT_DIR}/benchmark/bench_containers.c")
+    utp_configure_c_test(utp_container_benchmark)
+    add_executable(utp_concurrent_connection_benchmark
+        "${UTP_ROOT_DIR}/benchmark/bench_concurrent_connections.c")
+    utp_configure_c_test(utp_concurrent_connection_benchmark)
+endif()

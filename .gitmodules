@@ -1,0 +1,9 @@
+[submodule "libevent"]
+	path = libevent
+	url = ../libevent.git
+[submodule "libutp/3rd/mbedtls"]
+	path = libutp/3rd/mbedtls
+	url = https://github.com/Mbed-TLS/mbedtls.git
+[submodule "libutp/3rd/libfiu"]
+	path = libutp/3rd/libfiu
+	url = https://github.com/albertito/libfiu.git
