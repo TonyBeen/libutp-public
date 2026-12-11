@@ -1,6 +1,6 @@
 [submodule "libevent"]
 	path = libevent
-	url = ../libevent.git
+	url = https://github.com/TonyBeen/libevent-public.git
 [submodule "libutp/3rd/mbedtls"]
 	path = libutp/3rd/mbedtls
 	url = https://github.com/Mbed-TLS/mbedtls.git
